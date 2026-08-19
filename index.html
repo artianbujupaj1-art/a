@@ -133,12 +133,43 @@ function saveProg() {
   } catch (e) { /* storage unavailable */ }
 }
 
-// ---------------- Audio (Web Audio synth) ----------------
+// ---------------- Audio (Web Audio synth + background music) ----------------
 var AC = null;
+var SFX = {};
+var musicOn = true, musicStarted = false, musicVol = 0.5, musicGain = null;
 function ac() {
   if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
   if (AC && AC.state === 'suspended') { try { AC.resume(); } catch (e) {} }
+  ensureMusic(); // the first user gesture starts the background song
   return AC;
+}
+function loadMusic() {
+  try {
+    fetch('audio/orbit-glass.mp3')
+      .then(function (r) { if (!r.ok) throw 0; return r.arrayBuffer(); })
+      .then(function (buf) {
+        var a = ac();
+        if (!a) return;
+        a.decodeAudioData(buf, function (d) { SFX.music = d; }, function () {});
+      })
+      .catch(function () { /* keep the game silent if the file 404s */ });
+  } catch (e) {}
+}
+function setMusicGain() {
+  if (musicGain && AC) musicGain.gain.setTargetAtTime((muted || !musicOn) ? 0 : musicVol, AC.currentTime, 0.05);
+}
+function ensureMusic() {
+  if (!musicOn || musicStarted || !SFX.music || !AC) return;
+  musicStarted = true;
+  var c = AC;
+  if (c.state === 'suspended') { try { c.resume(); } catch (e) {} }
+  var src = c.createBufferSource();
+  src.buffer = SFX.music;
+  src.loop = true;
+  musicGain = c.createGain();
+  musicGain.gain.value = muted ? 0 : musicVol;
+  src.connect(musicGain); musicGain.connect(c.destination);
+  src.start(0);
 }
 function tone(freq, dur, type, vol, delay, slideTo) {
   if (muted) return;
@@ -242,7 +273,7 @@ document.addEventListener('keydown', function (e) {
   if (k === 'd' || e.key === 'ArrowRight') { keys.right = true; e.preventDefault(); }
   if (k === ' ') { fireKey = true; e.preventDefault(); }
   if (k === 'p' || e.key === 'Escape') togglePause();
-  if (k === 'm') { muted = !muted; saveProg(); }
+  if (k === 'm') { muted = !muted; saveProg(); setMusicGain(); }
   if (gs === STATE.SELECT) {
     if (k === '1') selChar = CHARS[0];
     else if (k === '2') selChar = CHARS[1];
@@ -1898,6 +1929,7 @@ function mainLoop(ts) {
 // ---------------- Init ----------------
 resize();
 loadProg();
+loadMusic();
 mx = W / 2; my = H / 2;
 requestAnimationFrame(mainLoop);
 
@@ -1913,6 +1945,14 @@ window.__astro = {
   get stats() { return playerStats(); },
   get selChar() { return selChar ? selChar.id : null; },
   setChar: function (i) { selChar = CHARS[i]; },
+  get music() {
+    return {
+      decoded: !!(SFX.music),
+      dur: SFX.music ? SFX.music.duration : 0,
+      started: musicStarted,
+      gain: musicGain ? musicGain.gain.value : null
+    };
+  },
   skipWave: function () {
     // kill everything + empty queue (cheat for QA)
     for (var i = enemies.length - 1; i >= 0; i--) killEnemy(enemies[i], true);
